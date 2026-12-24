@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.*
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import android.view.View
 import kotlin.math.*
 
@@ -51,6 +52,9 @@ private val layouts: Map<String, List<C>> = linkedMapOf(
         b("R", 5, .92f, .09f, .08f)) + face("✕", "○", "□", "△", .84f, .55f) + menu(.88f),
     "Retro handheld" to listOf(dpad(.2f, .5f, .3f), b("B", 1, .72f, .6f, .14f),
         b("A", 0, .87f, .42f, .14f)) + menu(.86f),
+    "Racing (gyro)" to listOf(stick(0, .2f, .7f, .15f), b("Brake", 6, .38f, .74f, .14f),
+        b("Gas", 7, .88f, .70f, .18f), b("Drift", 0, .68f, .52f, .11f), b("Nitro", 2, .88f, .30f, .09f),
+        b("Cam", 3, .5f, .13f, .07f), b("▼", 4, .1f, .15f, .08f), b("▲", 5, .9f, .12f, .08f)) + menu(.35f),
     "Keyboard" to keyboard(),
     "Mouse" to listOf(C(Kind.TOUCH, "Touchpad", 0, 0f, 0f, .9f, .75f),
         C(Kind.WHEEL, "Scroll", 0, .9f, 0f, .1f, .75f), C(Kind.CLICK, "Left", 1, 0f, .75f, .4f, .25f),
@@ -87,7 +91,23 @@ private fun parts(): List<Pair<String, C>> =
     keyboard().map { "Key ${it.label}" to C(Kind.KEY, it.label, it.code, .45f, .4f, .1f, .2f) }
 
 class PadView(context: Context, private val send: (Int, ByteArray) -> Unit) : View(context) {
-    val names = (layouts.keys + "Custom").toTypedArray()
+    var onEdit: ((Boolean) -> Unit)? = null
+    var onSize: ((Int) -> Unit)? = null
+    private var currentName = ""
+    private var smooth = 0f
+    private var steer = 0
+    var gyro = false
+        set(v) { field = v; if (!v) steer = 0; push() }
+    var gyroInvert = store0().getBoolean("inv", false)
+        set(v) { field = v; store.edit().putBoolean("inv", v).apply() }
+    var gyroRange = store0().getInt("range", 35)
+        set(v) { field = v; store.edit().putInt("range", v).apply() }
+    var haptics = store0().getBoolean("haptics", true)
+        set(v) { field = v; store.edit().putBoolean("haptics", v).apply() }
+    private val scaler = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+        override fun onScale(d: ScaleGestureDetector): Boolean { scaleSel(d.scaleFactor); return true }
+    })
+    private fun store0() = context.getSharedPreferences("pad", Context.MODE_PRIVATE)
     private val store = context.getSharedPreferences("pad", Context.MODE_PRIVATE)
     private var theme = themes[store.getInt("theme", 0)]
     private var editing = false
@@ -108,8 +128,10 @@ class PadView(context: Context, private val send: (Int, ByteArray) -> Unit) : Vi
         release()
         editing = false
         selected = null
-        controls = if (name == "Custom") decode(store.getString("custom", null)
-            ?: encode(layouts.getValue(names[0]))) else layouts.getValue(if (name in layouts) name else names[0])
+        onEdit?.invoke(false)
+        currentName = if (name in layouts || name in customNames()) name else layouts.keys.first()
+        controls = layouts[currentName] ?: decode(store.getString("custom:$currentName", "") ?: "")
+        gyro = currentName.startsWith("Racing")
         invalidate()
     }
 
@@ -170,7 +192,7 @@ class PadView(context: Context, private val send: (Int, ByteArray) -> Unit) : Vi
                 p.set(x, y)
             }
         }
-        if ((down - held).isNotEmpty() || (newHat != hat && newHat != 8))
+        if (haptics && ((down - held).isNotEmpty() || (newHat != hat && newHat != 8)))
             performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
         held = down
         hat = newHat
@@ -180,6 +202,7 @@ class PadView(context: Context, private val send: (Int, ByteArray) -> Unit) : Vi
     }
 
     private fun push(mx: Int = 0, my: Int = 0, wheel: Int = 0) {
+        if (gyro) axes[0] = steer.toByte()
         val bits = held.filter { it.kind == Kind.BUTTON }.fold(0) { a, c -> a or (1 shl c.code) }
         update(1, byteArrayOf(bits.toByte(), (bits shr 8).toByte(), hat.toByte()) + axes)
         val keys = ByteArray(8)
@@ -202,9 +225,10 @@ class PadView(context: Context, private val send: (Int, ByteArray) -> Unit) : Vi
     }
 
     private fun edit(e: MotionEvent): Boolean {
+        scaler.onTouchEvent(e)
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> selected = controls.lastOrNull { hit(it, e.x, e.y) }
-            MotionEvent.ACTION_MOVE -> selected?.let {
+            MotionEvent.ACTION_DOWN -> { selected = controls.lastOrNull { hit(it, e.x, e.y) }; onSize?.invoke(size()) }
+            MotionEvent.ACTION_MOVE -> if (e.pointerCount == 1) selected?.let {
                 it.x = (it.x + (e.x - touch.x) / width).coerceIn(0f, .95f)
                 it.y = (it.y + (e.y - touch.y) / height).coerceIn(0f, .95f)
             }
@@ -215,7 +239,9 @@ class PadView(context: Context, private val send: (Int, ByteArray) -> Unit) : Vi
         return true
     }
 
-    private fun save() = store.edit().putString("custom", encode(controls)).apply()
+    private fun save() {
+        if (currentName !in layouts) store.edit().putString("custom:$currentName", encode(controls)).apply()
+    }
 
     private fun menu(title: String, items: List<String>, pick: (Int) -> Unit) {
         AlertDialog.Builder(context).setTitle(title)
@@ -232,44 +258,67 @@ class PadView(context: Context, private val send: (Int, ByteArray) -> Unit) : Vi
         release()
         controls = decode(encode(list))
         editing = true
+        selected = null
         save()
+        onEdit?.invoke(true)
         invalidate()
     }
 
-    private fun resize(factor: Float) {
-        selected?.let {
-            it.h = (it.h * factor).coerceIn(.05f, .9f)
-            it.w = (it.w * factor).coerceAtMost(1f)
-            save()
+    fun customNames() = (store.getStringSet("customs", emptySet()) ?: emptySet()).sorted()
+    fun layoutNames() = layouts.keys.toList() + customNames()
+
+    fun create(name: String, copy: Boolean) {
+        val base = if (copy) controls else emptyList()
+        store.edit().putStringSet("customs", customNames().toSet() + name).apply()
+        currentName = name
+        startEditing(base)
+    }
+
+    fun editLayout(name: String) { show(name); startEditing(controls) }
+
+    fun delete(name: String) {
+        store.edit().putStringSet("customs", customNames().toSet() - name).remove("custom:$name").apply()
+    }
+
+    fun done() { editing = false; selected = null; onEdit?.invoke(false); invalidate() }
+
+    fun removeSelected() { controls = controls.filter { it !== selected }; selected = null; save(); invalidate() }
+
+    fun addMenu() = parts().let { all ->
+        menu("Add", all.map { it.first }) { j ->
+            val c = all[j].second
+            selected = C(c.kind, c.label, c.code, c.x, c.y, c.w, c.h)
+            controls = controls + selected!!
+            save(); onSize?.invoke(size()); invalidate()
         }
     }
 
-    fun editMenu(onCustom: () -> Unit) {
-        if (!editing) {
-            menu("Custom layout", listOf("Edit my custom layout", "Copy current layout and edit",
-                "Start empty")) {
-                val saved = store.getString("custom", null)
-                startEditing(when {
-                    it == 2 -> emptyList()
-                    it == 0 && saved != null -> decode(saved)
-                    else -> controls
-                })
-                onCustom()
-            }
-        } else menu("Drag to move, tap to select", listOf("Add", "Bigger", "Smaller", "Delete", "Done")) { i ->
-            when (i) {
-                0 -> parts().let { all -> menu("Add", all.map { it.first }) { j ->
-                    selected = all[j].second
-                    controls = controls + all[j].second
-                    save(); invalidate()
-                } }
-                1 -> resize(1.15f)
-                2 -> resize(.87f)
-                3 -> { controls = controls.filter { it !== selected }; selected = null; save() }
-                4 -> { editing = false; selected = null }
-            }
-            invalidate()
+    fun size() = (((selected?.h ?: .05f) - .05f) / .55f * 100).toInt().coerceIn(0, 100)
+
+    fun setSize(p: Int) {
+        selected?.let {
+            val nh = .05f + p / 100f * .55f
+            it.w = (it.w * nh / it.h).coerceAtMost(1f)
+            it.h = nh
+            save(); invalidate()
         }
+    }
+
+    private fun scaleSel(f: Float) {
+        selected?.let {
+            it.h = (it.h * f).coerceIn(.05f, .6f)
+            it.w = (it.w * f).coerceAtMost(1f)
+            onSize?.invoke(size()); invalidate()
+        }
+    }
+
+    fun tilt(sx: Float, sy: Float) {
+        if (!gyro || editing) return
+        smooth += (Math.toDegrees(atan2(sx, sy).toDouble()).toFloat() - smooth) * .35f
+        val range = gyroRange * (if (held.any { it.label == "Drift" }) .6f else 1f)
+        val v = ((abs(smooth) - 3f) / (range - 3f)).coerceIn(0f, 1f).pow(1.4f)
+        val s = (sign(smooth) * v * 127 * (if (gyroInvert) -1 else 1)).toInt()
+        if (s != steer) { steer = s; push() }
     }
 
     fun release() {
