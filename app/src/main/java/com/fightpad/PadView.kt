@@ -126,7 +126,7 @@ class PadView(context: Context, private val send: (Int, ByteArray) -> Unit) : Vi
     private var selected: C? = null
     private var touch = PointF()
     private val sent = hashMapOf(1 to byteArrayOf(0, 0, 8, 0, 0, 0, 0), 2 to ByteArray(8))
-    private var controls = layouts.getValue(names[0])
+    private var controls = layouts.getValue(layouts.keys.first())
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val owners = HashMap<Int, C>()      // pointers locked to a stick, touchpad or wheel
     private val last = HashMap<Int, PointF>()
