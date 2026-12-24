@@ -26,16 +26,28 @@ private fun face(a: String, bb: String, x: String, y: String, cx: Float, cy: Flo
 private fun menu(y: Float) = listOf(b("Select", 8, .43f, y, .07f), b("Start", 9, .57f, y, .07f))
 
 private fun keyboard(): List<C> {
-    val rows = listOf("Esc:41 1:30 2:31 3:32 4:33 5:34 6:35 7:36 8:37 9:38 0:39 ⌫:42",
-        "Tab:43 q:20 w:26 e:8 r:21 t:23 y:28 u:24 i:12 o:18 p:19",
-        "a:4 s:22 d:7 f:9 g:10 h:11 j:13 k:14 l:15 Enter:40",
-        "Shift:225 z:29 x:27 c:6 v:25 b:5 n:17 m:16 ↑:82",
-        "Ctrl:224 Win:227 Alt:226 Space:44 ←:80 ↓:81 →:79")
+    val rows = listOf(
+        "Esc:41 F1:58 F2:59 F3:60 F4:61 F5:62 F6:63 F7:64 F8:65 F9:66 F10:67 F11:68 F12:69 Del:76",
+        "`:53 1:30 2:31 3:32 4:33 5:34 6:35 7:36 8:37 9:38 0:39 -:45 =:46 ⌫:42",
+        "Tab:43 q:20 w:26 e:8 r:21 t:23 y:28 u:24 i:12 o:18 p:19 [:47 ]:48 \\:49",
+        "Caps:57 a:4 s:22 d:7 f:9 g:10 h:11 j:13 k:14 l:15 ;:51 ':52 Enter:40",
+        "Shift:225 z:29 x:27 c:6 v:25 b:5 n:17 m:16 ,:54 .:55 /:56 ↑:82 Shift:229",
+        "Ctrl:224 Win:227 Alt:226 Space:44 Alt:230 Ctrl:228 ←:80 ↓:81 →:79")
     return rows.flatMapIndexed { r, row ->
         val keys = row.split(" ")
+        val ws = keys.map { k ->
+            when (k.substringBeforeLast(":")) {
+                "Space" -> 5f
+                "Shift", "Enter", "Caps", "Tab", "⌫" -> 1.7f
+                else -> 1f
+            }
+        }
+        var acc = 0f
         keys.mapIndexed { i, k ->
-            val (label, code) = k.split(":")
-            C(Kind.KEY, label, code.toInt(), i.toFloat() / keys.size, r * .2f, 1f / keys.size, .2f)
+            val x = acc / ws.sum()
+            acc += ws[i]
+            C(Kind.KEY, k.substringBeforeLast(":"), k.substringAfterLast(":").toInt(), x,
+                .1f + r * .9f / rows.size, ws[i] / ws.sum(), .9f / rows.size)
         }
     }
 }
